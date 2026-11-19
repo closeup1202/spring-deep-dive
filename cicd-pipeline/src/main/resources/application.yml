@@ -1,0 +1,53 @@
+spring:
+  application:
+    name: cicd-pipeline
+  # 이 모듈의 관심사는 배포지 DB 가 아니다. JPA 는 루트 build.gradle 에서 딸려온 것이라 조용히 둔다.
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  lifecycle:
+    # SIGTERM 을 받은 뒤 진행 중 요청을 마무리할 시간.
+    # k8s terminationGracePeriodSeconds(30s) 보다 반드시 작아야 한다 (preStop 5s + 20s < 30s).
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: 8080
+  # SIGTERM → 새 요청 거절 → 진행 중 요청 완료 대기 → 종료
+  shutdown: graceful
+
+app:
+  release:
+    # Dockerfile 이 ENV APP_RELEASE_IMAGE_TAG 로 덮어쓴다 (relaxed binding)
+    image-tag: local
+    broken: false
+    greeting: hello
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # k8s 밖(로컬)에서도 /actuator/health/liveness, /readiness 를 열어 실습할 수 있게 한다.
+      # k8s 안에서는 KUBERNETES_SERVICE_HOST 감지로 자동 활성화된다.
+      probes:
+        enabled: true
+      show-details: always
+      group:
+        # readiness = "트래픽을 받아도 되는가". 외부 의존성이나 릴리스 상태를 여기에 넣는다.
+        readiness:
+          include: readinessState,releaseCheck
+        # liveness = "죽어서 재시작이 필요한가". 외부 의존성을 넣으면 DB 장애 때 전체 Pod 가 재시작 루프에 빠진다.
+        liveness:
+          include: livenessState
+  info:
+    build:
+      enabled: true
+    env:
+      enabled: true
+
+info:
+  release:
+    image-tag: ${app.release.image-tag}

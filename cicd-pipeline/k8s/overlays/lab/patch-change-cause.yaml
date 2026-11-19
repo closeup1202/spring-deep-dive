@@ -1,0 +1,9 @@
+# Deployment 의 이 어노테이션은 새 ReplicaSet 이 만들어질 때 복사되어
+# `kubectl rollout history deployment/cicd-pipeline` 의 CHANGE-CAUSE 컬럼에 나온다.
+# (--record 플래그는 deprecated. 어노테이션을 직접 쓰는 것이 현재 방식)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cicd-pipeline
+  annotations:
+    kubernetes.io/change-cause: "manual apply"

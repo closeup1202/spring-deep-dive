@@ -1,0 +1,21 @@
+# 주의: HPA 를 쓰면 Deployment 의 replicas 는 HPA 가 소유한다.
+# GitOps/apply 할 때마다 replicas 가 3 으로 되돌아가며 HPA 와 싸울 수 있다 →
+# 실무에서는 HPA 를 쓰는 Deployment 매니페스트에서 replicas 필드를 아예 빼는 경우가 많다.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cicd-pipeline
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cicd-pipeline
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

@@ -1,0 +1,36 @@
+# infra/up.sh 가 아래처럼 실행한다:
+#   docker compose -f infra/jenkins/docker-compose.yml --env-file infra/.generated/harbor-robots.env up -d --build
+name: cicd-lab
+
+services:
+  jenkins:
+    build: .
+    image: cicd-lab-jenkins:local
+    container_name: cicd-lab-jenkins
+    user: root
+    ports:
+      - "8088:8080"     # 8080 은 다른 실습 모듈과 겹치지 않게 피한다
+    environment:
+      JAVA_OPTS: >-
+        -Djenkins.install.runSetupWizard=false
+        -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
+      # casc.yaml 에서 ${HARBOR_ROBOT_USER} 로 참조
+      HARBOR_ROBOT_USER: ${HARBOR_ROBOT_USER}
+      HARBOR_ROBOT_SECRET: ${HARBOR_ROBOT_SECRET}
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      # DooD: 컨테이너 안의 docker CLI 가 호스트(Docker Desktop) 데몬을 쓴다
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 빌드할 소스 = 이 저장소 (file:///repo 로 clone)
+      - ../../..:/repo:ro
+      - ../.generated/kubeconfig:/run/secrets/kubeconfig:ro
+    networks:
+      - kind
+
+volumes:
+  jenkins_home:
+
+networks:
+  # kind 가 만든 네트워크에 합류해야 cicd-lab-control-plane 이름으로 API 서버/NodePort 에 닿는다
+  kind:
+    external: true

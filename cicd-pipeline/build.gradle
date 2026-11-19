@@ -1,0 +1,43 @@
+// 루트 build.gradle 로부터 상속받는 것:
+//   - spring-boot / dependency-management 플러그인
+//   - spring-boot-starter, starter-aop, starter-data-jpa, h2, lombok, test
+
+// 앱 버전(코드의 버전)과 이미지 태그(빌드의 식별자)는 다른 개념이다. /api/version 에 둘 다 나온다.
+version = '1.0.0'
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    // liveness / readiness 프로브 엔드포인트를 쓰기 위해 필요
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+}
+
+// 실행 가능한 모듈 — 이 jar 가 Docker 이미지에 들어간다
+bootJar {
+    enabled = true
+    mainClass = 'com.exam.cicd.CicdPipelineApplication'
+    // 파일명을 고정해야 Dockerfile 이 버전 문자열에 묶이지 않는다
+    archiveFileName = 'app.jar'
+}
+
+jar {
+    enabled = false
+}
+
+// ---------------------------------------------------------------------------
+// build-info
+//
+// "지금 떠 있는 Pod 가 어느 커밋에서 나왔는가?" 에 답하려면 빌드 시점 정보를 산출물에 박아야 한다.
+// Jenkins 는 GIT_COMMIT 을 환경변수로 넣어준다. 로컬 빌드면 'local' 이 들어간다.
+//
+// time = null : 빌드 시각을 넣으면 매번 jar 내용이 바뀌어 Docker 레이어 캐시와 Gradle 캐시가 깨진다.
+// ---------------------------------------------------------------------------
+springBoot {
+    buildInfo {
+        excludes = ['time']
+        properties {
+            additional = [
+                    'gitCommit': System.getenv('GIT_COMMIT') ?: 'local',
+            ]
+        }
+    }
+}

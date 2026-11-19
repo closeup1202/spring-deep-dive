@@ -1,0 +1,138 @@
+// =============================================================================
+// [참고용] 운영형 파이프라인: Kubernetes 위의 일회용 agent Pod 에서 빌드
+//
+// 로컬 실습(Jenkinsfile)은 컨트롤러가 호스트 docker.sock 으로 빌드한다(DooD).
+// 운영에서는 대부분 이렇게 바꾼다:
+//   - Jenkins kubernetes 플러그인이 빌드마다 Pod 를 만들고, 끝나면 지운다 (깨끗한 환경, 수평 확장)
+//   - docker.sock 을 쓰지 않는다 → 이미지 빌드는 데몬 없는 빌더(BuildKit rootless / buildah)로
+//     (kaniko 는 2025년 원 저장소가 archive 되었다. 신규 구성이면 BuildKit 을 권장)
+//   - Harbor 는 TLS + 사내 CA. 자격증명은 Jenkins credential → docker config.json 으로 주입
+//   - 배포는 Jenkins 가 kubectl 하지 않고 매니페스트 저장소에 태그를 커밋 → Argo CD 가 sync (GitOps)
+//
+// 이 파일은 로컬 실습 인프라에서는 동작하지 않는다 (kubernetes 플러그인/클라우드 설정 필요).
+// =============================================================================
+pipeline {
+    agent {
+        kubernetes {
+            defaultContainer 'jdk'
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  serviceAccountName: jenkins-agent
+  containers:
+    - name: jdk
+      image: eclipse-temurin:17-jdk
+      command: ["sleep"]
+      args: ["infinity"]
+      resources:
+        requests: { cpu: "1", memory: 2Gi }
+      volumeMounts:
+        - { name: gradle-cache, mountPath: /root/.gradle }
+    - name: buildkit
+      image: moby/buildkit:rootless
+      command: ["sleep"]
+      args: ["infinity"]
+      env:
+        - name: BUILDKITD_FLAGS
+          value: --oci-worker-no-process-sandbox
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: Unconfined }
+        appArmorProfile: { type: Unconfined }
+    - name: tools
+      image: alpine/k8s:1.31.4     # kubectl, kustomize, jq, git 포함
+      command: ["sleep"]
+      args: ["infinity"]
+  volumes:
+    - name: gradle-cache
+      persistentVolumeClaim:
+        claimName: jenkins-gradle-cache
+'''
+        }
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        MODULE         = 'cicd-pipeline'
+        HARBOR         = 'harbor.example.com'
+        IMAGE_REPO     = "${HARBOR}/cicd/${MODULE}"
+        MANIFEST_REPO  = 'https://git.example.com/platform/manifests.git'
+    }
+
+    stages {
+        stage('Version') {
+            steps {
+                script {
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_COMMIT.substring(0, 8)}"
+                    env.IMAGE     = "${env.IMAGE_REPO}:${env.IMAGE_TAG}"
+                }
+            }
+        }
+
+        stage('Test & Package') {
+            steps {
+                sh 'sh ./gradlew --no-daemon :${MODULE}:test :${MODULE}:bootJar'
+            }
+            post { always { junit "${MODULE}/build/test-results/test/*.xml" } }
+        }
+
+        stage('Image Build & Push') {
+            steps {
+                container('buildkit') {
+                    withCredentials([usernamePassword(credentialsId: 'harbor-robot',
+                            usernameVariable: 'U', passwordVariable: 'P')]) {
+                        sh '''
+                            mkdir -p "$HOME/.docker"
+                            auth=$(printf '%s:%s' "$U" "$P" | base64 | tr -d '\\n')
+                            printf '{"auths":{"%s":{"auth":"%s"}}}' "$HARBOR" "$auth" > "$HOME/.docker/config.json"
+
+                            # 데몬 없이 빌드 + push. --export-cache 로 레이어 캐시를 Harbor 에 저장해 다음 빌드에서 재사용
+                            buildctl-daemonless.sh build \
+                              --frontend dockerfile.v0 \
+                              --local context="$MODULE" --local dockerfile="$MODULE" \
+                              --opt build-arg:IMAGE_TAG="$IMAGE_TAG" \
+                              --opt build-arg:GIT_COMMIT="$GIT_COMMIT" \
+                              --output type=image,name="$IMAGE",push=true \
+                              --export-cache type=registry,ref="$IMAGE_REPO:buildcache",mode=max \
+                              --import-cache type=registry,ref="$IMAGE_REPO:buildcache"
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Scan Gate') {
+            steps {
+                container('tools') {
+                    echo 'Jenkinsfile 의 Scan Gate 와 동일 (Harbor API 폴링). 또는 Harbor 프로젝트의 "취약 이미지 pull 차단" 정책에 맡긴다.'
+                }
+            }
+        }
+
+        stage('Promote (GitOps)') {
+            steps {
+                container('tools') {
+                    withCredentials([usernamePassword(credentialsId: 'manifest-repo',
+                            usernameVariable: 'GIT_USER', passwordVariable: 'GIT_TOKEN')]) {
+                        // Jenkins 는 클러스터 자격증명을 갖지 않는다. "원하는 상태" 만 Git 에 기록한다.
+                        sh '''
+                            git clone "https://${GIT_USER}:${GIT_TOKEN}@${MANIFEST_REPO#https://}" manifests
+                            cd manifests/apps/cicd-pipeline/overlays/dev
+                            kustomize edit set image cicd-pipeline="$IMAGE"
+                            git -c user.name=jenkins -c user.email=jenkins@example.com \
+                              commit -am "deploy(cicd-pipeline): $IMAGE_TAG"
+                            git push origin HEAD
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

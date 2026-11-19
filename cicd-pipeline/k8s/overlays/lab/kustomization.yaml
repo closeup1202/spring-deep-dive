@@ -1,0 +1,26 @@
+# 로컬 kind 클러스터 (infra/up.sh 로 구성) 용 overlay
+#
+#   kubectl apply -k cicd-pipeline/k8s/overlays/lab
+#
+# Jenkins Deploy 단계는 이 파일의 newTag 와 change-cause 를 sed 로 바꾼 뒤 apply 한다.
+# (Jenkins 이미지에 kustomize 바이너리를 넣으면 `kustomize edit set image` 를 쓸 수 있다)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: cicd-lab
+
+resources:
+  - ../../base
+
+images:
+  - name: cicd-pipeline
+    # 주소는 "이미지를 pull 하는 쪽(kind 노드의 containerd)" 기준이다.
+    # kind 노드 안에서 localhost:30002 → Harbor NodePort. (infra/kind/kind-config.yaml 참고)
+    newName: localhost:30002/cicd/cicd-pipeline
+    newTag: REPLACE_ME
+
+patches:
+  # 호스트에서 http://localhost:30080 으로 접근 (kind extraPortMappings → NodePort)
+  - path: patch-service-nodeport.yaml
+  # rollout history 에 "무엇을 배포했는가" 를 남긴다
+  - path: patch-change-cause.yaml

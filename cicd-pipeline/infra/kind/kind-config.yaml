@@ -1,0 +1,38 @@
+# 실습용 단일 노드 클러스터
+#
+# 네트워크 그림 (주소가 "누구 기준인가" 가 이 실습에서 가장 헷갈리는 부분이다):
+#
+#   [호스트 / Docker Desktop 데몬]
+#       localhost:30002 ──(extraPortMappings)──┐
+#       localhost:30080 ──(extraPortMappings)──┤
+#                                              ▼
+#   [kind 노드 컨테이너: cicd-lab-control-plane]   ← docker 네트워크 "kind"
+#       NodePort 30002 → Harbor (harbor ns)
+#       NodePort 30080 → cicd-pipeline (cicd-lab ns)
+#       containerd 가 localhost:30002 에서 이미지를 pull (노드 자신의 NodePort)
+#                                              ▲
+#   [Jenkins 컨테이너]  ── docker 네트워크 "kind" 에 붙는다
+#       kubectl → https://cicd-lab-control-plane:6443
+#       Harbor API → http://cicd-lab-control-plane:30002
+#       docker push → (소켓을 통해 호스트 데몬이 수행) → localhost:30002
+#
+# 그래서 이미지 이름은 어디서든 localhost:30002/cicd/cicd-pipeline:<tag> 하나로 통일된다.
+# localhost(127.0.0.0/8) 레지스트리는 Docker 가 기본으로 HTTP(insecure) 를 허용한다 → TLS 설정 없이 실습 가능.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: cicd-lab
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30002   # Harbor
+        hostPort: 30002
+        protocol: TCP
+      - containerPort: 30080   # cicd-pipeline
+        hostPort: 30080
+        protocol: TCP
+# containerd 가 /etc/containerd/certs.d/<registry>/hosts.toml 을 읽도록 한다.
+# up.sh 가 localhost:30002 용 hosts.toml 을 노드에 써넣는다 (HTTP 로 pull).
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"

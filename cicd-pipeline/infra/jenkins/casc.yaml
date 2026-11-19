@@ -1,0 +1,65 @@
+# Jenkins Configuration as Code
+#
+# ${VAR}                    : 컨테이너 환경변수 (docker-compose.yml 의 env_file)
+# ${readFileBase64:/path}   : 파일 내용을 base64 로 (file credential 용)
+jenkins:
+  systemMessage: "spring-deep-dive cicd-pipeline lab (Jenkins → Docker → Harbor → Kubernetes)"
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: admin
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          # Harbor push 용 robot 계정. Jenkinsfile 에서 withCredentials 로만 꺼낸다.
+          - usernamePassword:
+              scope: GLOBAL
+              id: harbor-robot
+              description: "Harbor robot (push) — infra/harbor/setup-project.sh 가 생성"
+              username: ${HARBOR_ROBOT_USER}
+              password: ${HARBOR_ROBOT_SECRET}
+          # kind 클러스터 kubeconfig (--internal: 서버 주소가 cicd-lab-control-plane:6443)
+          - file:
+              scope: GLOBAL
+              id: kubeconfig-lab
+              description: "kind cicd-lab kubeconfig"
+              fileName: kubeconfig
+              secretBytes: ${readFileBase64:/run/secrets/kubeconfig}
+
+unclassified:
+  location:
+    url: http://localhost:8088/
+
+jobs:
+  - script: >
+      pipelineJob('cicd-pipeline') {
+        description('Jenkins → Docker → Harbor → Kubernetes. 정의: cicd-pipeline/Jenkinsfile')
+        // Jenkinsfile 의 parameters 와 같게 둔다. 첫 빌드부터 파라미터 화면이 보이게 하려는 것.
+        parameters {
+          booleanParam('SIMULATE_BROKEN_RELEASE', false, 'readiness 가 DOWN 인 이미지를 배포해 자동 롤백을 관찰한다')
+          booleanParam('SCAN_GATE', true, 'Harbor 취약점 스캔 결과로 배포를 막는다')
+          stringParam('MAX_CRITICAL', '0', '허용할 Critical 취약점 수')
+        }
+        logRotator { numToKeep(20) }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                // 호스트 저장소를 /repo 로 읽기 전용 마운트. 커밋된 내용만 빌드된다!
+                remote { url('file:///repo') }
+                branch('*/main')
+              }
+            }
+            scriptPath('cicd-pipeline/Jenkinsfile')
+            lightweight(false)
+          }
+        }
+      }

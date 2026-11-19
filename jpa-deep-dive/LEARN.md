@@ -36,9 +36,9 @@ DB에는 FK가 한 쪽 테이블에만 존재한다.
 Java 객체에서는 양방향 참조가 가능하다.
 
 ```
-DB:      rent_bill.contract_id  ← FK 컬럼 하나만 존재
-Java:    rentBill.getContract() ← RentBill → Contract 참조
-         contract.getRentBills() ← Contract → RentBill 참조 (DB에는 없는 개념)
+DB:      member.team_id      ← FK 컬럼 하나만 존재 (팀 1 : 멤버 N, "N" 쪽 테이블에 FK)
+Java:    member.getTeam()    ← Member → Team 참조
+         team.getMembers()   ← Team → Member 참조 (DB에는 없는 개념)
 ```
 
 ---
@@ -52,21 +52,21 @@ FK 주인 쪽에 @ManyToOne + @JoinColumn 선언
 ```
 
 ```java
-// FK 주인: RentBill (rent_bill 테이블에 contract_id 컬럼 존재)
-public class RentBill {
+// FK 주인: Member (member 테이블에 team_id 컬럼 존재)
+public class Member {
     {...}
     
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "contract_id")   // "나 FK 관리한다"
-    private Contract contract;
+    @JoinColumn(name = "team_id")   // "나 FK 관리한다"
+    private Team team;
 }
 
-// 거울: Contract (contract 테이블에 FK 컬럼 없음) / 여기는 읽기 전용 mirror side.
-public class Contract {
+// 거울: Team (team 테이블에 FK 컬럼 없음) / 여기는 읽기 전용 mirror side.
+public class Team {
     {...}
     
-    @OneToMany(mappedBy = "contract")   // "RentBill.contract 필드가 FK 관리자야"
-    private List<RentBill> rentBills = new ArrayList<>();
+    @OneToMany(mappedBy = "team")   // "Member.team 필드가 FK 관리자야"
+    private List<Member> members = new ArrayList<>();
 }
 ```
 
@@ -84,10 +84,10 @@ public class Contract {
 
 ```java
 // ❌ DB에 반영 안 됨 (mappedBy는 읽기 전용)
-contract.getRentBills().add(rentBill);
+team.getMembers().add(member);
 
 // ✅ DB에 반영됨 (FK 주인 쪽을 세팅)
-rentBill.setContract(contract);
+member.setTeam(team);
 ```
 
 ---
@@ -96,7 +96,7 @@ rentBill.setContract(contract);
 
 ```java
 // EAGER (기본값) → 쓰면 안 됨
-// Contract 조회 시 Unit, Tenant 즉시 조회 쿼리 자동 실행
+// Member 조회 시 Team 즉시 조회 쿼리 자동 실행
 // 목록 조회 시 N+1 폭발
 
 // LAZY → 실제 접근할 때만 쿼리 실행
@@ -120,12 +120,12 @@ rentBill.setContract(contract);
 ### cascade = CascadeType.ALL 의미
 
 ```java
-@OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
-private List<RentBill> rentBills = new ArrayList<>();
+@OneToMany(mappedBy = "team", cascade = CascadeType.ALL, orphanRemoval = true)
+private List<Member> members = new ArrayList<>();
 ```
 
-- `cascade = CascadeType.ALL` → contract 저장/삭제 시 rentBill도 같이 저장/삭제
-- `orphanRemoval = true` → `contract.getRentBills()`에서 제거하면 DB에서도 삭제
+- `cascade = CascadeType.ALL` → team 저장/삭제 시 member도 같이 저장/삭제
+- `orphanRemoval = true` → `team.getMembers()`에서 제거하면 DB에서도 삭제
 
 ---
 
@@ -566,14 +566,14 @@ private Order order;
 
 ```java
 @Entity
-@Table(name = "contracts")
+@Table(name = "members")
 @Getter
 @Builder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 @ToString(onlyExplicitlyIncluded = true)
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
-public class Contract extends BaseEntity {
+public class Member extends BaseEntity {
 
     @ToString.Include
     @EqualsAndHashCode.Include
@@ -582,22 +582,34 @@ public class Contract extends BaseEntity {
     private Long id;
 
     @ToString.Include
-    private BigDecimal monthlyRent;
+    private String username;
 
     @ToString.Include
-    private LocalDate startDate;
+    private LocalDate joinedAt;
 
-    // 연관관계는 자동 제외
+    // 연관관계는 자동 제외 (FK 주인)
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "unit_id")
-    private Unit unit;
+    @JoinColumn(name = "team_id")
+    private Team team;
+}
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "tenant_id")
-    private Tenant tenant;
+@Entity
+@Table(name = "teams")
+// ... Member 와 동일한 Lombok 어노테이션 ...
+public class Team extends BaseEntity {
 
-    @OneToMany(mappedBy = "contract", cascade = CascadeType.ALL, orphanRemoval = true)
-    private List<RentBill> rentBills = new ArrayList<>();
+    @ToString.Include
+    @EqualsAndHashCode.Include
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ToString.Include
+    private String name;
+
+    // 연관관계는 자동 제외 (읽기 전용 거울)
+    @OneToMany(mappedBy = "team", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<Member> members = new ArrayList<>();
 }
 ```
 

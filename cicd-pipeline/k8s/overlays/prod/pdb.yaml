@@ -1,0 +1,11 @@
+# 자발적 중단(노드 drain, 클러스터 업그레이드)이 동시에 너무 많은 Pod 를 내리지 못하게 막는다.
+# 롤링 업데이트(maxUnavailable)와는 별개다 — 그건 Deployment 컨트롤러가, 이건 eviction API 가 지킨다.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cicd-pipeline
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cicd-pipeline

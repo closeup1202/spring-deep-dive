@@ -1,0 +1,4 @@
+# 빌드 컨텍스트는 cicd-pipeline/ 이다. 필요한 건 build/libs/app.jar 하나뿐.
+# 컨텍스트가 크면 docker build 첫 줄("Sending build context")부터 느려진다.
+*
+!build/libs/app.jar

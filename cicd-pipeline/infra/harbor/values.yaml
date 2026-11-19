@@ -1,0 +1,45 @@
+# Harbor Helm chart (https://helm.goharbor.io) 실습용 값
+#
+#   helm repo add harbor https://helm.goharbor.io
+#   helm upgrade --install harbor harbor/harbor -n harbor --create-namespace -f values.yaml
+#
+# 운영과 다른 점: TLS 없음, 기본 admin 비밀번호, 단일 replica, 내장 DB/Redis.
+
+expose:
+  type: nodePort
+  tls:
+    enabled: false
+  nodePort:
+    name: harbor
+    ports:
+      http:
+        port: 80
+        nodePort: 30002
+
+# 매우 중요: 레지스트리 토큰 인증의 realm URL 이 이 값으로 만들어진다.
+#   docker push → 401 + "Bearer realm=http://localhost:30002/service/token" → 클라이언트가 이 주소로 토큰을 받으러 간다.
+# 그래서 push 하는 쪽(호스트 데몬)과 pull 하는 쪽(kind 노드)이 모두 이 주소로 Harbor 에 닿아야 한다.
+externalURL: http://localhost:30002
+
+harborAdminPassword: Harbor12345
+
+# kind 기본 StorageClass(standard, local-path) 사용. 클러스터를 지우면 데이터도 사라진다.
+persistence:
+  enabled: true
+  resourcePolicy: ""
+  persistentVolumeClaim:
+    registry:
+      size: 5Gi
+    trivy:
+      size: 2Gi
+
+# 취약점 스캐너. 첫 스캔 때 취약점 DB 를 내려받느라 수 분 걸릴 수 있다.
+trivy:
+  enabled: true
+  # GitHub rate limit 에 걸리면 토큰을 넣는다
+  # gitHubToken: ""
+
+# 실습에서 쓰지 않는 컴포넌트는 꺼서 메모리를 아낀다
+# (Harbor 전체가 대략 2~3GB 메모리를 쓴다 — Docker Desktop 에 6GB 이상 할당 권장)
+metrics:
+  enabled: false

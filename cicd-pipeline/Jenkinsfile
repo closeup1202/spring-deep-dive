@@ -1,0 +1,229 @@
+// =============================================================================
+// Jenkins → Docker → Harbor → Kubernetes 배포 파이프라인 (로컬 실습 구성)
+//
+//   Checkout → Test → Package → Image Build → Push(Harbor) → Scan Gate → Deploy(k8s) → Smoke Test
+//                                                                            └─ 실패 시 자동 rollback
+//
+// 실행 환경: infra/up.sh 가 올린 Jenkins (DooD + kind 네트워크).
+// 원칙:
+//   1. Build once, deploy many — 테스트를 통과한 그 jar 로 이미지를 한 번만 만들고, 태그는 불변.
+//   2. 비밀값은 withCredentials 블록 안에서만, 작은따옴표 sh 로만 쓴다 (Groovy 문자열 보간 금지).
+//   3. 배포는 "apply 했다" 가 아니라 "rollout 이 끝났고 실제로 새 버전이 응답한다" 까지가 성공이다.
+// =============================================================================
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        // 같은 환경에 두 빌드가 동시에 배포하면 rollout 이 서로를 덮어쓴다
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        booleanParam(name: 'SIMULATE_BROKEN_RELEASE', defaultValue: false,
+                description: 'readiness 가 DOWN 인 이미지를 배포해 자동 롤백을 관찰한다')
+        booleanParam(name: 'SCAN_GATE', defaultValue: true,
+                description: 'Harbor 취약점 스캔 결과로 배포를 막는다')
+        string(name: 'MAX_CRITICAL', defaultValue: '0',
+                description: '허용할 Critical 취약점 수')
+    }
+
+    environment {
+        MODULE          = 'cicd-pipeline'
+        // docker push 는 호스트 데몬이 수행하므로 "호스트 기준" 주소
+        HARBOR_REGISTRY = 'localhost:30002'
+        // curl 은 이 Jenkins 컨테이너에서 나가므로 "kind 네트워크 기준" 주소
+        HARBOR_API      = 'http://cicd-lab-control-plane:30002/api/v2.0'
+        HARBOR_PROJECT  = 'cicd'
+        IMAGE_REPO      = "${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${MODULE}"
+        K8S_NAMESPACE   = 'cicd-lab'
+        APP_URL         = 'http://cicd-lab-control-plane:30080'
+        // ~/.gradle 이 아니라 jenkins_home 볼륨에 캐시를 둬야 컨테이너를 다시 만들어도 의존성을 재다운로드하지 않는다
+        GRADLE_USER_HOME = "${JENKINS_HOME}/.gradle"
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                // pipelineJob(cpsScm) 이 이미 checkout 해두었다. GIT_COMMIT 도 env 에 들어 있다.
+                script {
+                    env.GIT_SHORT = env.GIT_COMMIT.substring(0, 8)
+                    // 태그 = 빌드번호-커밋. 사람이 읽을 수 있고(순서), 역추적이 되고(커밋), 절대 재사용되지 않는다.
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_SHORT}"
+                    env.IMAGE     = "${env.IMAGE_REPO}:${env.IMAGE_TAG}"
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.IMAGE_TAG}"
+                    if (params.SIMULATE_BROKEN_RELEASE) {
+                        currentBuild.description = 'SIMULATE_BROKEN_RELEASE'
+                    }
+                }
+                sh 'git log -1 --oneline'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                // gradlew 가 실행 권한 없이(100644) 커밋되어 있어 ./gradlew 는 Permission denied → sh 로 실행
+                sh 'sh ./gradlew --no-daemon :${MODULE}:test'
+            }
+            post {
+                always {
+                    junit allowEmptyResults: false, testResults: "${MODULE}/build/test-results/test/*.xml"
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                // -x test : 방금 통과한 테스트를 다시 돌리지 않는다. 같은 소스, 같은 jar.
+                sh 'sh ./gradlew --no-daemon :${MODULE}:bootJar -x test'
+                sh 'ls -l ${MODULE}/build/libs/'
+            }
+        }
+
+        stage('Image Build') {
+            steps {
+                // --pull: 베이스 이미지(temurin)의 보안 패치를 매 빌드 반영
+                sh '''
+                    docker build --pull \
+                      --build-arg IMAGE_TAG="${IMAGE_TAG}" \
+                      --build-arg GIT_COMMIT="${GIT_COMMIT}" \
+                      --build-arg BROKEN_RELEASE="${SIMULATE_BROKEN_RELEASE}" \
+                      -t "${IMAGE}" \
+                      "${MODULE}"
+                    docker image inspect "${IMAGE}" --format 'size={{.Size}} labels={{json .Config.Labels}}'
+                '''
+            }
+        }
+
+        stage('Push to Harbor') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'harbor-robot',
+                        usernameVariable: 'HARBOR_USER', passwordVariable: 'HARBOR_PASS')]) {
+                    // 작은따옴표 ''' : $HARBOR_PASS 를 Groovy 가 아니라 셸이 해석한다.
+                    //   "${HARBOR_PASS}" (큰따옴표) 로 쓰면 Groovy 가 문자열을 만들어 sh 에 넘기는 과정에서
+                    //   비밀값이 프로세스 인자/로그에 남을 수 있고, Jenkins 도 경고를 띄운다.
+                    // --password-stdin : ps 로 비밀번호가 보이지 않게 한다.
+                    sh '''
+                        echo "$HARBOR_PASS" | docker login "$HARBOR_REGISTRY" -u "$HARBOR_USER" --password-stdin
+                        docker push "$IMAGE"
+                    '''
+                }
+            }
+        }
+
+        stage('Scan Gate') {
+            when { expression { params.SCAN_GATE } }
+            steps {
+                // 프로젝트에 auto_scan 이 켜져 있어 push 직후 Harbor(Trivy) 가 스캔을 시작한다.
+                // 여기서는 그 결과를 기다렸다가 Critical 개수로 배포를 막는다.
+                withCredentials([usernamePassword(credentialsId: 'harbor-robot',
+                        usernameVariable: 'HARBOR_USER', passwordVariable: 'HARBOR_PASS')]) {
+                    sh '''
+                        url="$HARBOR_API/projects/$HARBOR_PROJECT/repositories/$MODULE/artifacts/$IMAGE_TAG?with_scan_overview=true"
+                        accept='application/vnd.security.vulnerability.report; version=1.1, application/vnd.scanner.adapter.vuln.report.harbor+json; version=1.0'
+
+                        for i in $(seq 1 120); do
+                          overview=$(curl -fsS -u "$HARBOR_USER:$HARBOR_PASS" -H "X-Accept-Vulnerabilities: $accept" "$url" \
+                                     | jq -c '(.scan_overview // {}) | to_entries | (.[0].value // {})')
+                          status=$(echo "$overview" | jq -r '.scan_status // "Pending"')
+                          echo "[$i] scan_status=$status"
+                          case "$status" in
+                            Success) break ;;
+                            Error|Stopped) echo "스캔 실패: $overview"; exit 1 ;;
+                          esac
+                          sleep 5
+                        done
+                        [ "$status" = "Success" ] || { echo "스캔 대기 시간 초과"; exit 1; }
+
+                        echo "$overview" | jq '{severity, summary: .summary.summary}'
+                        critical=$(echo "$overview" | jq -r '.summary.summary.Critical // 0')
+                        if [ "$critical" -gt "$MAX_CRITICAL" ]; then
+                          echo "Critical 취약점 $critical 개 > 허용 $MAX_CRITICAL 개 → 배포 중단"
+                          echo "Harbor UI 에서 확인: http://localhost:30002/harbor/projects"
+                          exit 1
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script { env.DEPLOY_STARTED = 'true' }
+                withCredentials([file(credentialsId: 'kubeconfig-lab', variable: 'KUBECONFIG')]) {
+                    dir("${MODULE}/k8s/overlays/lab") {
+                        // 워크스페이스는 매 빌드 새로 checkout 되므로 여기서 파일을 고쳐도 저장소는 오염되지 않는다.
+                        // (GitOps 라면 이 변경을 매니페스트 저장소에 커밋하고 Argo CD 가 반영한다 → LEARN.md)
+                        sh '''
+                            sed -i "s|newTag: .*|newTag: \\"${IMAGE_TAG}\\"|" kustomization.yaml
+                            sed -i "s|kubernetes.io/change-cause: .*|kubernetes.io/change-cause: \\"jenkins #${BUILD_NUMBER} ${IMAGE_TAG}\\"|" patch-change-cause.yaml
+
+                            kubectl kustomize . | grep -E 'image:|change-cause'
+                            kubectl apply -k .
+
+                            # apply 는 "원하는 상태를 등록" 했을 뿐이다. 실제로 새 Pod 가 Ready 될 때까지 기다린다.
+                            # progressDeadlineSeconds(90s) 를 넘기면 여기서 실패한다.
+                            kubectl -n "$K8S_NAMESPACE" rollout status deployment/cicd-pipeline --timeout=180s
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                // rollout 완료 ≠ 정상 서비스. Service 를 통해 들어온 응답이 정말 이번 빌드인지 확인한다.
+                sh '''
+                    for i in 1 2 3 4 5 6; do
+                      body=$(curl -fsS --max-time 5 "$APP_URL/api/version")
+                      tag=$(echo "$body" | jq -r .imageTag)
+                      echo "[$i] $body"
+                      if [ "$tag" != "$IMAGE_TAG" ]; then
+                        echo "기대한 태그 $IMAGE_TAG 가 아니라 $tag 가 응답했다"
+                        exit 1
+                      fi
+                    done
+                '''
+            }
+        }
+    }
+
+    post {
+        failure {
+            script {
+                if (env.DEPLOY_STARTED == 'true') {
+                    withCredentials([file(credentialsId: 'kubeconfig-lab', variable: 'KUBECONFIG')]) {
+                        sh '''
+                            echo "======== 배포 실패: 진단 정보 ========"
+                            kubectl -n "$K8S_NAMESPACE" get deploy,rs,pods -o wide || true
+                            kubectl -n "$K8S_NAMESPACE" get events --sort-by=.lastTimestamp | tail -15 || true
+
+                            echo "======== 이전 리비전으로 rollback ========"
+                            if kubectl -n "$K8S_NAMESPACE" rollout undo deployment/cicd-pipeline; then
+                              kubectl -n "$K8S_NAMESPACE" rollout status deployment/cicd-pipeline --timeout=120s || true
+                              kubectl -n "$K8S_NAMESPACE" rollout history deployment/cicd-pipeline || true
+                            else
+                              echo "되돌릴 이전 리비전이 없다 (첫 배포가 실패한 경우)"
+                            fi
+                        '''
+                    }
+                }
+            }
+        }
+        always {
+            // 호스트 데몬에 자격증명/이미지가 쌓이지 않게 정리한다. (DooD 는 호스트 데몬을 공유한다)
+            sh '''
+                docker logout "$HARBOR_REGISTRY" || true
+                [ -n "${IMAGE:-}" ] && docker image rm "$IMAGE" || true
+            '''
+        }
+        // post 블록 순서: always → ... → failure → ... → cleanup.
+        // cleanWs 를 always 에 두면 failure(rollback) 보다 먼저 실행된다. 그래서 맨 마지막인 cleanup 에 둔다.
+        cleanup {
+            cleanWs()
+        }
+    }
+}

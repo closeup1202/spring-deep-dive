@@ -1,0 +1,2 @@
+# infra/up.sh 가 만드는 robot 비밀번호와 kubeconfig — 절대 커밋하지 않는다
+infra/.generated/
