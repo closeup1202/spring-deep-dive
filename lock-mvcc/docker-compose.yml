@@ -1,0 +1,31 @@
+# STEPS.md 의 "터미널 두 개로 직접 쳐보기" 용.
+# (자동화 테스트는 Testcontainers 가 알아서 띄우므로 이 파일이 필요 없다)
+#
+#   docker compose -f lock-mvcc/docker-compose.yml up -d
+#   docker compose -f lock-mvcc/docker-compose.yml down -v
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: lock-mvcc-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: lab
+    ports:
+      - "13306:3306"
+    command:
+      - --innodb-lock-wait-timeout=30      # 기본 50초는 실습하기엔 너무 길다
+      - --innodb-print-all-deadlocks=ON    # 모든 데드락을 에러 로그에 (docker logs 로 확인)
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: lock-mvcc-postgres
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+      POSTGRES_DB: lab
+    ports:
+      - "15432:5432"
+    command:
+      - postgres
+      - -c
+      - log_lock_waits=on                  # deadlock_timeout 이상 기다린 락을 로그로

@@ -1,0 +1,31 @@
+// 루트 build.gradle 로부터 상속받는 것:
+//   - spring-boot / dependency-management 플러그인
+//   - spring-boot-starter, starter-aop, starter-data-jpa, h2, lombok, test
+//
+// 이 모듈은 H2 를 쓰지 않는다.
+// 락/MVCC 는 "DB 엔진마다 구현이 다르다" 가 핵심이라 진짜 MySQL(InnoDB) 과
+// PostgreSQL 을 Testcontainers 로 띄워서 같은 시나리오를 양쪽에 돌려본다.
+
+dependencies {
+    runtimeOnly 'com.mysql:mysql-connector-j'
+    runtimeOnly 'org.postgresql:postgresql'
+
+    // Docker Engine 29+ 는 오래된 API 버전을 거부한다 → 1.21.4 이상 필요
+    testImplementation platform('org.testcontainers:testcontainers-bom:1.21.4')
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:mysql'
+    testImplementation 'org.testcontainers:postgresql'
+}
+
+test {
+    // Docker Desktop(Engine 29+)은 docker-java 의 기본 API 버전(1.32)을 400 으로 거부한다
+    // → "Could not find a valid Docker environment". API 버전을 명시해서 해결.
+    systemProperty 'api.version', '1.44'
+
+    // 각 테스트가 "누가 언제 막혔다/풀렸다" 를 로그로 남긴다. 실습의 절반은 이 로그를 읽는 것.
+    testLogging {
+        showStandardStreams = true
+        events 'passed', 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+}
