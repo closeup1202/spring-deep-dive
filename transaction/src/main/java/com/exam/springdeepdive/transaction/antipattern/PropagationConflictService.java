@@ -16,6 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
  * 1. MANDATORY: 트랜잭션 없이 호출 시 예외 발생
  * 2. NEVER: 트랜잭션 내에서 호출 시 예외 발생
  * 3. REQUIRES_NEW: 데이터 불일치 위험
+ *
+ * ⚠️ 주의: 아래 test* 메서드들은 같은 클래스의 메서드를 this 로 직접 호출(self-invocation)한다.
+ *    프록시를 거치지 않으므로 MANDATORY / NEVER / REQUIRES_NEW 설정이 "아예 적용되지 않는다".
+ *    → 예외도 안 나고, REQUIRES_NEW 도 새 트랜잭션을 만들지 않는다.
+ *    주석에 적힌 "예상 결과"를 실제로 보려면 호출 대상 메서드를 다른 빈으로 분리해서 호출해야 한다.
  */
 @Slf4j
 @Service
@@ -44,7 +49,8 @@ public class PropagationConflictService {
     public void testMandatoryWithoutTransaction() {
         log.info("=== Testing MANDATORY without transaction ===");
         try {
-            mandatoryMethod();  // IllegalTransactionStateException 발생!
+            mandatoryMethod();  // 다른 빈에서 호출하면 IllegalTransactionStateException.
+                                // 하지만 여기선 self-invocation → MANDATORY 무시, 예외 없이 저장됨
         } catch (Exception e) {
             log.error("Expected exception: {}", e.getClass().getSimpleName());
             log.error("Message: {}", e.getMessage());
@@ -82,7 +88,8 @@ public class PropagationConflictService {
     public void testNeverWithTransaction() {
         log.info("=== Testing NEVER with transaction ===");
         try {
-            neverMethod();  // IllegalTransactionStateException 발생!
+            neverMethod();  // 다른 빈에서 호출하면 IllegalTransactionStateException.
+                            // 하지만 여기선 self-invocation → NEVER 무시, 바깥 트랜잭션에 그냥 참여
         } catch (Exception e) {
             log.error("Expected exception: {}", e.getClass().getSimpleName());
             log.error("Message: {}", e.getMessage());
@@ -126,14 +133,18 @@ public class PropagationConflictService {
         memberRepository.save(outerMember);
         log.info("Outer member saved: {}", outerMember.getUsername());
 
-        // 내부 트랜잭션 (REQUIRES_NEW) 실행 및 커밋
+        // 내부 트랜잭션 (REQUIRES_NEW) 실행 및 커밋 ... 을 의도했지만
+        // self-invocation 이라 REQUIRES_NEW 가 무시되고 바깥 트랜잭션에 그대로 참여한다
         requiresNewMethod();
 
         // 외부 트랜잭션에서 예외 발생 -> 외부만 롤백
         log.info("Throwing exception in outer transaction...");
         throw new RuntimeException("Outer transaction rollback!");
 
-        // 결과:
+        // 실제 결과 (이 코드 그대로):
+        // - Outer-Member, RequiresNew-Member 둘 다 롤백됨 (같은 트랜잭션이므로)
+        //
+        // requiresNewMethod() 를 다른 빈으로 옮겨서 호출하면:
         // - Outer-Member: 롤백됨 (DB에 없음)
         // - RequiresNew-Member: 커밋됨 (DB에 남음) <- 데이터 불일치!
     }

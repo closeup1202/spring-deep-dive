@@ -166,7 +166,13 @@ public class OutboxProcessor {
 1. 주기적으로 PENDING 상태의 이벤트 조회
 2. Kafka로 발행 시도
 3. 성공 시 PROCESSED로 상태 변경
-4. 실패 시 FAILED로 표시 (나중에 재시도 가능)
+4. 실패 시 FAILED로 표시
+
+> ⚠️ **현재 모듈 코드(`OutboxProcessor`)의 한계** — 학습용 최소 구현이라 아래가 빠져 있습니다.
+> - **전송 결과를 확인하지 않음**: `kafkaTemplate.send()` 는 비동기라 바로 반환됩니다. 반환된 future 를 기다리지(`.get()`/`.join()`) 않으면 브로커 전송이 실패해도 catch 로 오지 않고 PROCESSED 로 표시될 수 있습니다.
+> - **FAILED 재시도 없음**: PENDING 만 조회하므로 FAILED 이벤트는 다시 발행되지 않습니다. 재시도는 아래 "실무 고려사항 2. 재시도 전략" 처럼 별도로 구현해야 합니다.
+> - **다중 인스턴스 중복 발행**: 폴링에 락이 없어서 인스턴스 2대가 같은 PENDING 을 동시에 읽고 둘 다 발행할 수 있습니다. `SELECT ... FOR UPDATE SKIP LOCKED` 또는 ShedLock 같은 단일 실행 보장이 필요합니다. (어차피 at-least-once 이므로 컨슈머 멱등성은 필수)
+> - **순서**: `eventType` 을 토픽으로 쓰면 같은 주문의 이벤트라도 토픽이 달라 순서가 보장되지 않습니다. 같은 aggregate 의 이벤트는 같은 토픽 + 같은 key(aggregateId) 로 보내야 파티션 내 순서가 유지됩니다.
 
 ## 실행 방법
 
@@ -238,7 +244,7 @@ SELECT * FROM OUTBOX_EVENTS;
    - 부분 실패 방지
 
 2. **메시지 전달 보장 (At-least-once)**
-   - 실패한 이벤트는 재시도 가능
+   - 실패한 이벤트를 재시도할 수 있는 구조 (재시도 로직은 별도 구현 필요)
    - 이벤트 유실 방지
 
 3. **외부 시스템 장애 격리**

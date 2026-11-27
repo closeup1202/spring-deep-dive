@@ -382,7 +382,9 @@ Outer TX ──── (일시 중단) ────────────► co
 @Transactional(propagation = Propagation.NESTED)
 public void nestedMethod() {
     // Savepoint를 생성, 실패 시 이 지점으로만 롤백
-    // JPA(Hibernate)는 Savepoint를 완전히 지원하지 않으므로 JDBC 직접 사용 시에만 권장
+    // JpaTransactionManager 도 JDBC Savepoint 자체는 만들 수 있지만,
+    // 롤백해도 영속성 컨텍스트(1차 캐시·변경 감지 대상)는 Savepoint 시점으로 돌아가지 않는다
+    // → 메모리 상태와 DB 상태가 어긋날 수 있으므로 JPA 에서는 NESTED 를 피하는 게 안전
 }
 ```
 
@@ -451,6 +453,8 @@ public class UserService {
 
 **원인**: Spring AOP는 CGLIB 프록시를 사용하여 메서드를 오버라이드합니다. `private`/`final`/`static` 메서드는 오버라이드할 수 없으므로 프록시가 적용되지 않습니다.
 
+> **Spring 6 (Boot 3) 변경점**: 예전에는 "`public` 메서드만" 적용됐지만, Spring 6.0 부터는 CGLIB(클래스 기반) 프록시에서 **`protected` 와 package-private 메서드에도** `@Transactional` 이 적용됩니다. `private`/`final`/`static` 은 여전히 안 됩니다. (인터페이스 기반 JDK 프록시는 인터페이스 메서드 = public 만)
+
 ```java
 @Service
 public class OrderService {
@@ -471,7 +475,7 @@ public class OrderService {
 }
 ```
 
-**해결책**: 반드시 `public`, 인스턴스 메서드로 작성해야 합니다.
+**해결책**: 오버라이드 가능한(`private`/`final`/`static` 이 아닌) 인스턴스 메서드로 작성합니다. 관례상 `public` 으로 두는 게 가장 안전합니다.
 
 ---
 

@@ -337,8 +337,11 @@ in-flight: [배치1(seq=1), 배치2(seq=2)]
                      ↓
               정확히 1번, 올바른 순서로 저장
 
-단, Kafka는 이 재정렬 버퍼를 최대 5개 윈도우까지만 지원
-→ 6 이상으로 설정 시 OutOfOrderSequenceException 발생, 멱등성 깨짐
+단, 브로커는 파티션별로 최근 5개 배치의 seq 만 추적
+→ 그래서 멱등 프로듀서는 in-flight ≤ 5 를 요구
+→ 6 이상이면 (Kafka 3.x)
+    · enable.idempotence=true 를 명시했으면 → 프로듀서 생성 시 ConfigException (시작 실패)
+    · 명시 안 했으면(기본값 의존)          → 멱등성이 조용히 꺼짐 → 재시도 시 중복·순서 역전 가능
 → ≤ 5 로 설정해야 순서 보장 + 중복 제거 모두 유지 가능
 ```
 
@@ -347,7 +350,8 @@ in-flight: [배치1(seq=1), 배치2(seq=2)]
 | 멱등성 OFF + 값 > 1 | 재시도 시 순서 역전 가능 |
 | 멱등성 OFF + 값 = 1 | 순서 보장, 처리량 저하 |
 | 멱등성 ON + 값 ≤ 5 | 순서 보장 + 처리량 유지 (권장) |
-| 멱등성 ON + 값 > 5 | OutOfOrderSequenceException, 멱등성 깨짐 |
+| 멱등성 명시 ON + 값 > 5 | ConfigException, 프로듀서 생성 실패 |
+| 멱등성 기본값 + 값 > 5 | 멱등성이 자동으로 꺼짐 (경고 없이 중복 가능) |
 
 ### 파티션 선택 전략
 
@@ -369,7 +373,8 @@ Key 있음:
 |------|------|------|
 | 최대 1번(at-most-once) | acks=0 | 유실 가능, 중복 없음, 최고 처리량 |
 | 최소 1번(at-least-once) | acks=all, retries>0 | 중복 가능, 유실 없음 |
-| 정확히 1번(exactly-once) | idempotence=true + acks=all | 중복 없음, 유실 없음, 성능 약간 감소 |
+| 프로듀서 중복 제거 | idempotence=true + acks=all | **한 프로듀서 세션의 내부 재시도**로 생기는 중복만 제거. 앱 재시작/앱 레벨 재전송 중복은 못 막음 |
+| 정확히 1번(exactly-once) | 위 설정 + `transactional.id` (트랜잭션) + 컨슈머 `isolation.level=read_committed` | Kafka → 처리 → Kafka 구간에서만 성립. 외부 DB 까지 포함하려면 멱등 컨슈머가 필요 |
 
 ---
 
@@ -380,7 +385,10 @@ Key 있음:
 ```
 auto.commit (enable.auto.commit=true, 기본값):
   poll() 호출 시 auto.commit.interval.ms(5초)마다 자동 커밋
-  문제: 처리 중 장애 → 이미 커밋된 오프셋은 재처리 불가 → 유실
+  커밋되는 것은 "이전 poll() 로 받은 레코드까지"의 오프셋
+  → poll 루프 안에서 동기로 다 처리한다면: 처리 끝난 것만 커밋됨 → 보통 at-least-once (중복 가능)
+  → 처리를 다른 스레드로 넘기는(비동기) 경우: 처리 전에 커밋될 수 있음 → 장애 시 유실
+  ※ Spring Kafka 리스너 컨테이너는 기본적으로 enable.auto.commit=false 로 두고 AckMode 로 커밋을 관리
 
 Manual Commit (enable.auto.commit=false):
   처리 성공 후 ack.acknowledge() 명시적 호출

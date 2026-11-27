@@ -613,7 +613,8 @@ AND paid_at BETWEEN ? AND ?;
 
 ```
 user_id = ? 로 인덱스 탐색
-→ user_id에 해당하는 모든 행의 rowid 획득
+→ user_id에 해당하는 모든 행의 PK 값 획득 (InnoDB 보조 인덱스 리프에는 rowid 가 아니라 PK 가 들어 있음)
+→ 그 PK 로 클러스터드 인덱스를 다시 탐색
 → 행마다 테이블로 랜덤 I/O (paid_at 필터링)
 
 user_id = ? 인 데이터가 많을수록

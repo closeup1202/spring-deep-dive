@@ -19,14 +19,15 @@
 *   **원리**: 바이트코드를 조작하여 Target 클래스를 **상속(Extends)**받는 프록시 객체를 생성합니다.
 *   **특징**:
     *   상속을 이용하므로 `final` 클래스나 `final` 메서드에는 적용할 수 없습니다.
-    *   스프링 부트 2.0부터는 성능상의 이점 등으로 인해 **기본적으로 CGLIB를 선호**합니다.
+    *   스프링 부트 2.0부터는 `spring.aop.proxy-target-class=true` 가 기본값이라 **인터페이스가 있어도 CGLIB** 로 프록시를 만듭니다. (JDK 프록시를 쓰려면 이 값을 `false` 로 바꿔야 함)
+    *   그래서 Boot 3 기본 설정에서는 `MyService` 처럼 인터페이스가 있는 빈도 CGLIB 프록시입니다.
 
 ## 3. 실습 결과 확인 포인트
 `ProxyCheckRunner` 실행 결과를 통해 다음을 확인합니다.
 
 1.  **클래스 이름**:
-    *   JDK Proxy: `com.sun.proxy.$Proxy...` 형태
-    *   CGLIB: `...$$EnhancerBySpringCGLIB$$...` 형태
+    *   JDK Proxy: `jdk.proxy2.$Proxy...` 형태 (Java 16 이전에는 `com.sun.proxy.$Proxy...`)
+    *   CGLIB: `...$$SpringCGLIB$$0` 형태 (Spring 5 이전에는 `...$$EnhancerBySpringCGLIB$$...`)
 2.  **AopUtils 확인**:
     *   `isAopProxy()`: true
     *   `isCglibProxy()` vs `isJdkDynamicProxy()` 결과 비교
@@ -65,13 +66,13 @@
 [ 실제 메서드 실행 ]
  │
  ▼
-@Around (after proceed)
- │
- ▼
 @AfterReturning
  │
  ▼
 @After (finally)
+ │
+ ▼
+@Around (after proceed)      ← @Around 가 가장 바깥이라 맨 마지막
 ```
 
 예외 발생 시:
@@ -88,19 +89,21 @@
 [ 실제 메서드 → 예외 발생 ]
  │
  ▼
-@Around (catch block → re-throw)
- │
- ▼
 @AfterThrowing
  │
  ▼
 @After (finally)
  │
  ▼
+@Around (catch block → re-throw)   ← 예외를 가장 마지막에 받음
+ │
+ ▼
 예외 전파
 ```
 
-> `@After`는 항상 마지막에 실행됩니다 (`try-finally`의 `finally`와 동일한 의미).
+> 같은 Aspect 안에서는 **`@Around` 가 가장 바깥**을 감쌉니다 (Spring 5.2.7+).
+> 우선순위: `@Around` > `@Before` > `@After` > `@AfterReturning` > `@AfterThrowing`. 들어갈 때는 높은 순서대로, 나올 때는 그 역순이라 `@After`(finally) 다음에 `@Around` 의 proceed 이후 코드가 실행됩니다.
+> `@After` 는 "`@Before` 가 감싼 구간의 finally" 일 뿐, 전체에서 가장 마지막은 아닙니다.
 
 ---
 

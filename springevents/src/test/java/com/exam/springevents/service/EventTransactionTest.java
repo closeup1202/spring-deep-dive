@@ -42,10 +42,10 @@ class EventTransactionTest {
     void afterCommitListenerExceptionCommit() {
         // When: AFTER_COMMIT 리스너에서 예외를 던지는 이름으로 가입 시도
         // MemberEventListener.handleAfterCommit()에서 "FailAfterCommit" 체크함
-        // 주의: 리스너 예외가 메인 스레드로 전파되지 않을 수 있음 (Spring 구현에 따라 다름)
-        // 하지만 여기서는 동기 호출이므로 예외가 전파될 가능성이 높음.
-        // -> TransactionalEventListener는 기본적으로 예외를 삼키지 않지만,
-        //    커밋 후 실행되므로 호출자에게 예외가 전달되더라도 이미 DB는 커밋된 상태임.
+        // 주의: AFTER_COMMIT 리스너는 트랜잭션 동기화의 afterCompletion 단계에서 실행되고,
+        //       Spring 은 그 단계의 예외를 잡아서 로그만 남긴다 (TransactionSynchronizationUtils).
+        //       → 같은 스레드의 동기 호출이어도 예외가 호출자에게 전파되지 않는 것이 Spring 6 의 동작.
+        //       어느 쪽이든 커밋은 이미 끝났으므로 DB 에는 저장돼 있다.
         
         try {
             memberService.join("FailAfterCommit", "test@example.com");

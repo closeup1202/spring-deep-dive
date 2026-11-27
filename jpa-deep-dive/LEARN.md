@@ -201,6 +201,9 @@ Member (id=1)
 Member가 100명이면? → 101번!
 ```
 
+> **N 은 "Member 수" 가 아니라 "서로 다른 Team 수"** 입니다. 같은 Team 의 프록시는 하나를 공유하고, 한 번 초기화되면 1차 캐시에 있으므로 다시 조회하지 않습니다.
+> 예) TeamA(Member1, Member2), TeamB(Member3) → `SELECT member` 1번 + TeamA 1번 + TeamB 1번 = **3번**.
+
 > **핵심:** LAZY 자체가 문제가 아닙니다.
 > "조회한 엔티티를 반복하며 연관 객체에 접근"하는 코드 패턴이 N+1을 유발합니다.
 
@@ -265,7 +268,7 @@ Team(id=10) ── Member(id=1)
   행② → Team(id=10) | Member(id=2)   ← Team이 2번 나옴!
 ```
 
-이 때문에 JPQL에서 `distinct`를 추가해야 합니다.
+Hibernate 5 까지는 이 때문에 JPQL에서 `distinct`를 추가해야 했습니다.
 
 ```java
 // Team 기준으로 Members를 Fetch Join할 때
@@ -273,9 +276,12 @@ Team(id=10) ── Member(id=1)
 List<Team> findAllWithMembers();
 ```
 
-`distinct`는 두 가지 역할을 합니다.
+(Hibernate 5 기준) `distinct`는 두 가지 역할을 했습니다.
 1. SQL에 `DISTINCT` 추가 (DB 레벨 중복 제거)
 2. JPA가 결과 리스트에서 **같은 엔티티 인스턴스**를 중복 제거
+
+> **Hibernate 6 (Spring Boot 3) 부터는 `distinct` 가 필요 없습니다.** 컬렉션 fetch join 결과의 중복 루트 엔티티를 Hibernate 가 항상 알아서 제거합니다. `distinct` 를 붙여도 문제는 없지만(SQL 에 DISTINCT 가 붙을 뿐) 필수가 아닙니다.
+> 단, **컬렉션 fetch join + 페이징** 문제(메모리에서 페이징, 경고 `HHH90003004`)는 그대로이므로 `@BatchSize` / `default_batch_fetch_size` 로 푸는 게 정석입니다.
 
 ---
 

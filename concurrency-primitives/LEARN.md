@@ -859,15 +859,21 @@ class Counters {
     private AtomicLong counter2 = new AtomicLong();
 }
 
-// ✅ Java 8+: @Contended 사용
+// ✅ @Contended 사용
+//    Java 8  : @sun.misc.Contended
+//    Java 9+ : @jdk.internal.vm.annotation.Contended
+//              (내부 API → --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED 로 컴파일)
+//    공통    : JDK 내부 클래스 밖에서는 -XX:-RestrictContended 를 줘야 실제로 패딩이 적용됨
 class Counters {
-    @sun.misc.Contended
+    @jdk.internal.vm.annotation.Contended
     private AtomicLong counter1 = new AtomicLong();
 
-    @sun.misc.Contended
+    @jdk.internal.vm.annotation.Contended
     private AtomicLong counter2 = new AtomicLong();
 }
 ```
+
+> 참고: `AtomicLong` 필드는 참조일 뿐이라 실제 값은 별도 객체에 있습니다. 필드에 패딩을 줘도 두 `AtomicLong` 객체가 힙에서 붙어 있으면 false sharing 이 날 수 있습니다. 실무에서는 직접 패딩하기보다 내부적으로 `@Contended` 셀을 쓰는 `LongAdder` 를 쓰는 편이 낫습니다.
 
 ### 4. 스핀 vs 블로킹
 
