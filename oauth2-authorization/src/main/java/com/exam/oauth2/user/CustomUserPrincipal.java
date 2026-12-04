@@ -1,5 +1,7 @@
 package com.exam.oauth2.user;
 
+import org.springframework.security.core.AuthenticatedPrincipal;
+
 import java.io.Serial;
 import java.io.Serializable;
 
@@ -27,7 +29,7 @@ public record CustomUserPrincipal(
         String userId,
         String username,
         String role
-) implements Serializable {
+) implements AuthenticatedPrincipal, Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -36,8 +38,17 @@ public record CustomUserPrincipal(
         return new CustomUserPrincipal(userId, username, role);
     }
 
-    // Spring Security getName() 호환을 위해 username 반환
+    /**
+     * Authentication.getName() → principalName → JWT sub 클레임이 되는 값.
+     *
+     * 함정: AuthenticatedPrincipal(또는 java.security.Principal / UserDetails)을 구현하지 않으면
+     *   AbstractAuthenticationToken.getName()이 이 메서드를 무시하고 principal.toString()을 쓴다.
+     *   → sub = "CustomUserPrincipal[userId=..., username=..., role=...]" 가 되어버린다.
+     *
+     * sub는 "변하지 않는 고유 식별자"여야 하므로 실명(username)이 아니라 userId를 반환한다.
+     */
+    @Override
     public String getName() {
-        return username;
+        return userId;
     }
 }

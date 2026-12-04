@@ -1,6 +1,6 @@
 package com.exam.oauth2.client;
 
-import com.exam.oauth2.exception.ApiException;
+import com.exam.oauth2.exception.InvalidClientException;
 import com.exam.oauth2.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -112,17 +114,13 @@ class CustomRegisteredClientRepositoryTest {
     class FindByClientIdFailure {
 
         @Test
-        @DisplayName("존재하지 않는 클라이언트 - CLIENT_NOT_FOUND")
-        void shouldThrowNotFoundForUnknownClient() {
+        @DisplayName("존재하지 않는 클라이언트 - 예외가 아니라 null 반환 (RegisteredClientRepository 계약)")
+        void shouldReturnNullForUnknownClient() {
             when(clientJpaRepository.findByClientId("unknown"))
                     .thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> repository.findByClientId("unknown"))
-                    .isInstanceOf(ApiException.class)
-                    .satisfies(e -> {
-                        ApiException apiEx = (ApiException) e;
-                        assertThat(apiEx.getErrorCode()).isEqualTo(ErrorCode.CLIENT_NOT_FOUND);
-                    });
+            // null 을 돌려줘야 Spring AS 가 401 invalid_client 로 응답한다 (예외를 던지면 500)
+            assertThat(repository.findByClientId("unknown")).isNull();
         }
 
         @Test
@@ -137,9 +135,10 @@ class CustomRegisteredClientRepositoryTest {
 
             // when & then
             assertThatThrownBy(() -> repository.findByClientId("inactive-client"))
-                    .isInstanceOf(ApiException.class)
+                    .isInstanceOf(InvalidClientException.class)
+                    .isInstanceOf(OAuth2AuthenticationException.class)  // 필터가 잡을 수 있는 타입이어야 401
                     .satisfies(e -> {
-                        assertThat(((ApiException) e).getErrorCode())
+                        assertThat(((InvalidClientException) e).getErrorCode())
                                 .isEqualTo(ErrorCode.CLIENT_INACTIVE);
                     });
         }
@@ -156,9 +155,10 @@ class CustomRegisteredClientRepositoryTest {
 
             // when & then
             assertThatThrownBy(() -> repository.findByClientId("expired-client"))
-                    .isInstanceOf(ApiException.class)
+                    .isInstanceOf(InvalidClientException.class)
+                    .isInstanceOf(OAuth2AuthenticationException.class)  // 필터가 잡을 수 있는 타입이어야 401
                     .satisfies(e -> {
-                        assertThat(((ApiException) e).getErrorCode())
+                        assertThat(((InvalidClientException) e).getErrorCode())
                                 .isEqualTo(ErrorCode.CLIENT_SECRET_EXPIRED);
                     });
         }
@@ -174,9 +174,10 @@ class CustomRegisteredClientRepositoryTest {
                     .thenReturn(Optional.of(entity));
 
             assertThatThrownBy(() -> repository.findByClientId("boundary-client"))
-                    .isInstanceOf(ApiException.class)
+                    .isInstanceOf(InvalidClientException.class)
+                    .isInstanceOf(OAuth2AuthenticationException.class)  // 필터가 잡을 수 있는 타입이어야 401
                     .satisfies(e ->
-                            assertThat(((ApiException) e).getErrorCode())
+                            assertThat(((InvalidClientException) e).getErrorCode())
                                     .isEqualTo(ErrorCode.CLIENT_SECRET_EXPIRED)
                     );
         }

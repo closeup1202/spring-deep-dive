@@ -1,6 +1,6 @@
 package com.exam.oauth2.client;
 
-import com.exam.oauth2.exception.ApiException;
+import com.exam.oauth2.exception.InvalidClientException;
 import com.exam.oauth2.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -67,11 +67,14 @@ public class CustomRegisteredClientRepository implements RegisteredClientReposit
     public RegisteredClient findByClientId(String clientId) {
         Assert.hasText(clientId, "clientId cannot be empty");
 
-        ClientEntity entity = clientJpaRepository.findByClientId(clientId)
-                .orElseThrow(() -> {
-                    log.warn("Client not found: {}", clientId);
-                    return new ApiException(ErrorCode.CLIENT_NOT_FOUND, clientId);
-                });
+        // 미등록 client 는 예외가 아니라 null 반환 (RegisteredClientRepository 계약).
+        // → Spring AS 가 401 {"error":"invalid_client"} 로 응답한다.
+        //   (예전처럼 RuntimeException 을 던지면 필터가 처리하지 못해 500 이 났다)
+        ClientEntity entity = clientJpaRepository.findByClientId(clientId).orElse(null);
+        if (entity == null) {
+            log.warn("Client not found: {}", clientId);
+            return null;
+        }
 
         // 비즈니스 검증 수행
         validate(entity);
@@ -92,7 +95,7 @@ public class CustomRegisteredClientRepository implements RegisteredClientReposit
         // 1. 비활성 클라이언트 차단
         if (!client.isActive()) {
             log.warn("Inactive client blocked: {}", client.getClientId());
-            throw new ApiException(ErrorCode.CLIENT_INACTIVE, client.getClientId());
+            throw new InvalidClientException(ErrorCode.CLIENT_INACTIVE, client.getClientId());
         }
 
         // 2. 시크릿 만료 검증 (1일 grace period - epki-auth와 동일)
@@ -102,7 +105,7 @@ public class CustomRegisteredClientRepository implements RegisteredClientReposit
                     .plus(1, ChronoUnit.DAYS); // grace period 1일
             if (Instant.now().isAfter(expiredWithGrace)) {
                 log.warn("Client secret expired (with 1d grace): {}", client.getClientId());
-                throw new ApiException(ErrorCode.CLIENT_SECRET_EXPIRED, client.getClientId());
+                throw new InvalidClientException(ErrorCode.CLIENT_SECRET_EXPIRED, client.getClientId());
             }
         }
 

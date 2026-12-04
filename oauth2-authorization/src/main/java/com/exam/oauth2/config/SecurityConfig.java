@@ -88,7 +88,8 @@ public class SecurityConfig {
     /**
      * OAuth2 Authorization Server FilterChain
      *
-     * applyDefaultSecurity()가 설정하는 것:
+     * OAuth2AuthorizationServerConfigurer.authorizationServer() 가 등록하는 엔드포인트:
+     * (AS 1.3 이하의 applyDefaultSecurity() 는 1.4 에서 deprecated)
      *   - AuthorizationEndpoint: /oauth2/authorize
      *   - TokenEndpoint: /oauth2/token
      *   - TokenIntrospectionEndpoint: /oauth2/introspect
@@ -127,7 +128,8 @@ public class SecurityConfig {
                     new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
                 )
             )
-            // 이 체인도 리소스 서버로 동작 (JWT 검증 → /oauth2/introspect 지원)
+            // 이 체인도 리소스 서버로 동작: /userinfo 가 Bearer Access Token(JWT)을 요구하기 때문
+            // (introspect/revoke 는 Bearer 가 아니라 Client 인증으로 보호됨)
             .oauth2ResourceServer(rs -> rs.jwt(Customizer.withDefaults()))
             // 요청 로깅 필터 추가 (epki-auth의 OAuth2LoggingFilter)
             .addFilterAfter(loggingFilter, org.springframework.security.web.context.SecurityContextHolderFilter.class);

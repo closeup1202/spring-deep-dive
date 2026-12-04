@@ -1,6 +1,7 @@
 package com.exam.oauth2.authorization;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.exam.oauth2.user.CustomUserPrincipal;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -82,13 +83,11 @@ public class CustomOAuth2AuthorizationService implements OAuth2AuthorizationServ
         // Spring AS 타입 직렬화 모듈
         objectMapper.registerModule(new OAuth2AuthorizationServerJackson2Module());
 
-        // CustomAuthenticationToken 직렬화 지원
-        // epki-auth: objectMapper.addMixIn(EpkiAuthenticationToken.class, EpkiAuthenticationTokenMixin.class)
-        // 학습 모듈: addMixIn 대신 기본 직렬화 허용 (실습 단순화)
-        objectMapper.activateDefaultTyping(
-                objectMapper.getPolymorphicTypeValidator(),
-                ObjectMapper.DefaultTyping.NON_FINAL
-        );
+        // CustomAuthenticationToken 직렬화 지원 (epki-auth 의 EpkiAuthenticationTokenMixin 과 동일한 방식)
+        // 주의: activateDefaultTyping(NON_FINAL) 을 쓰면 Security 모듈의 allowlist 타이핑을 덮어써서
+        //       저장한 JSON 을 다시 읽지 못한다 (consent 제출 시 500). → Mixin 등록이 정석.
+        objectMapper.addMixIn(CustomAuthenticationToken.class, CustomAuthenticationTokenMixin.class);
+        objectMapper.addMixIn(CustomUserPrincipal.class, CustomUserPrincipalMixin.class);
     }
 
     // ─── OAuth2AuthorizationService 인터페이스 구현 ──────────
